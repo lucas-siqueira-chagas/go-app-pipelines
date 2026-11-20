@@ -1,0 +1,23 @@
+{{- /*
+EN-US: Two Services for the canary. Argo Rollouts points <name>-stable at the current version and
+<name>-canary at the new one (it adds a pod-template-hash to each selector).
+PT-BR: Dois Services para o canary. O Argo Rollouts aponta o <nome>-stable para a versão atual e
+o <nome>-canary para a nova (ele adiciona um pod-template-hash a cada seletor).
+*/ -}}
+{{- $root := . -}}
+{{- range list "stable" "canary" }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "go-app.fullname" $root }}-{{ . }}
+  labels:
+    {{- include "go-app.labels" $root | nindent 4 }}
+spec:
+  selector:
+    {{- include "go-app.selectorLabels" $root | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $root.Values.service.port }}
+      targetPort: http
+{{- end }}

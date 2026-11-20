@@ -1,0 +1,128 @@
+{{- /*
+EN-US: The app as an Argo Rollout (instead of a Deployment). Each new image follows the canary
+steps; traffic is split by weight on the HTTPRoute (Gateway API plugin), not by pod count.
+PT-BR: A aplicação como Argo Rollout (no lugar de um Deployment). Cada imagem nova segue as
+etapas do canary; o tráfego é dividido por peso no HTTPRoute (plugin de Gateway API), não por
+número de pods.
+*/ -}}
+{{- $fullname := include "go-app.fullname" . -}}
+{{- if not (and .Values.image.repository .Values.image.tag) }}
+{{- fail "image.repository e image.tag são obrigatórios (o workflow de deploy define os dois)" }}
+{{- end }}
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: {{ $fullname }}
+  labels:
+    {{- include "go-app.labels" . | nindent 4 }}
+spec:
+  {{- /*
+  EN-US: With the HPA on, replicas stay out of the spec: the HPA owns them.
+  PT-BR: Com o HPA ligado, replicas fica fora do spec: quem manda nelas é o HPA.
+  */}}
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicas }}
+  {{- end }}
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      {{- include "go-app.selectorLabels" . | nindent 6 }}
+  strategy:
+    canary:
+      stableService: {{ $fullname }}-stable
+      canaryService: {{ $fullname }}-canary
+      trafficRouting:
+        plugins:
+          argoproj-labs/gatewayAPI:
+            httpRoute: {{ $fullname }}
+            namespace: {{ .Release.Namespace }}
+      {{- /*
+      EN-US: "smokeTest: true" becomes an analysis step (or is dropped when the smoke test is off).
+      PT-BR: "smokeTest: true" vira uma etapa de análise (ou some quando o smoke test está desligado).
+      */}}
+      steps:
+        {{- range .Values.canary.steps }}
+        {{- if hasKey . "smokeTest" }}
+        {{- if and .smokeTest $.Values.smokeTest.enabled }}
+        - analysis:
+            templates:
+              - templateName: {{ $fullname }}-smoke-test
+        {{- end }}
+        {{- else }}
+        - {{ toYaml . | indent 10 | trim }}
+        {{- end }}
+        {{- end }}
+  template:
+    metadata:
+      labels:
+        {{- include "go-app.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      # EN-US: Distroless Go images run as non-root; the token is not needed by the app.
+      # PT-BR: Imagens Go distroless rodam sem root; a app não precisa do token da API.
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      # EN-US: Spread replicas across zones and nodes when possible.
+      # PT-BR: Espalha as réplicas entre zonas e nodes quando possível.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "go-app.selectorLabels" . | nindent 14 }}
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "go-app.selectorLabels" . | nindent 14 }}
+      containers:
+        - name: app
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.containerPort }}
+          {{- with .Values.env }}
+          env:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.envFrom }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.probes.readiness.path }}
+              port: http
+            periodSeconds: {{ .Values.probes.readiness.periodSeconds }}
+            failureThreshold: {{ .Values.probes.readiness.failureThreshold }}
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.probes.liveness.path }}
+              port: http
+            initialDelaySeconds: {{ .Values.probes.liveness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.probes.liveness.periodSeconds }}
+            failureThreshold: {{ .Values.probes.liveness.failureThreshold }}
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: {{ .Values.preStopSleepSeconds }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]

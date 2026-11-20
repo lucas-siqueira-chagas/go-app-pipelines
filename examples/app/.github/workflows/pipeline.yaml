@@ -1,0 +1,56 @@
+# EN-US: Example pipeline for a Go app. Copy to .github/workflows/ of the app repository and set
+# the repository variables AWS_REGION, AWS_ROLE_ARN, ECR_REPOSITORY and CLUSTER_NAME (outputs
+# of infra/). Pull requests: tests and image build. Push to main: tests, image push and canary.
+# PT-BR: Exemplo de pipeline para uma aplicação Go. Copie para .github/workflows/ do repositório
+# da aplicação e crie as variáveis AWS_REGION, AWS_ROLE_ARN, ECR_REPOSITORY e CLUSTER_NAME
+# (saídas do infra/). Pull requests: testes e build da imagem. Push na main: testes, envio da
+# imagem e canary.
+name: pipeline
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # EN-US: Manual run, for example to redeploy after changing only deploy/values.yaml.
+  # PT-BR: Execução manual, por exemplo para refazer o deploy depois de mudar só o deploy/values.yaml.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: lucas-siqueira-chagas/go-app-pipelines/.github/workflows/go-ci.yaml@v1
+
+  # EN-US: Pushes only from main; pull requests just build. id-token is for the AWS OIDC login.
+  # PT-BR: Só envia a partir da main; pull requests apenas compilam. O id-token é do login OIDC na AWS.
+  image:
+    needs: test
+    permissions:
+      contents: read
+      id-token: write
+    uses: lucas-siqueira-chagas/go-app-pipelines/.github/workflows/go-image.yaml@v1
+    with:
+      push: ${{ github.event_name != 'pull_request' }}
+      aws-region: ${{ vars.AWS_REGION }}
+      aws-role-arn: ${{ vars.AWS_ROLE_ARN }}
+      ecr-repository: ${{ vars.ECR_REPOSITORY }}
+
+  # EN-US: pipelines-ref must match the ref in "uses" so the chart and the workflow agree.
+  # PT-BR: O pipelines-ref precisa ser igual à ref do "uses" para o chart e o workflow combinarem.
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: image
+    permissions:
+      contents: read
+      id-token: write
+    uses: lucas-siqueira-chagas/go-app-pipelines/.github/workflows/deploy.yaml@v1
+    with:
+      pipelines-ref: v1
+      app-name: hello
+      namespace: hello
+      image-repository: ${{ needs.image.outputs.image-repository }}
+      image-tag: ${{ needs.image.outputs.image-tag }}
+      cluster-name: ${{ vars.CLUSTER_NAME }}
+      aws-region: ${{ vars.AWS_REGION }}
+      aws-role-arn: ${{ vars.AWS_ROLE_ARN }}

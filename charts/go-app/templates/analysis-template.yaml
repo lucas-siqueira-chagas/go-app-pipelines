@@ -1,0 +1,50 @@
+{{- /*
+EN-US: Smoke test run as a Job against the canary Service only. A failure aborts the rollout.
+PT-BR: Smoke test executado como Job só contra o Service do canary. Uma falha aborta o rollout.
+*/ -}}
+{{- if .Values.smokeTest.enabled }}
+{{- $fullname := include "go-app.fullname" . -}}
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: {{ $fullname }}-smoke-test
+  labels:
+    {{- include "go-app.labels" . | nindent 4 }}
+spec:
+  metrics:
+    - name: smoke-test
+      provider:
+        job:
+          spec:
+            backoffLimit: 0
+            activeDeadlineSeconds: {{ .Values.smokeTest.timeoutSeconds }}
+            template:
+              spec:
+                restartPolicy: Never
+                automountServiceAccountToken: false
+                securityContext:
+                  runAsNonRoot: true
+                  runAsUser: 100
+                  seccompProfile:
+                    type: RuntimeDefault
+                containers:
+                  - name: smoke-test
+                    image: {{ .Values.smokeTest.image }}
+                    env:
+                      - name: CANARY_URL
+                        value: "http://{{ $fullname }}-canary.{{ .Release.Namespace }}:{{ .Values.service.port }}"
+                    command: ["sh", "-euc"]
+                    args:
+                      - {{ .Values.smokeTest.script | toYaml | indent 24 | trim }}
+                    resources:
+                      requests:
+                        cpu: 10m
+                        memory: 16Mi
+                      limits:
+                        memory: 32Mi
+                    securityContext:
+                      allowPrivilegeEscalation: false
+                      readOnlyRootFilesystem: true
+                      capabilities:
+                        drop: ["ALL"]
+{{- end }}

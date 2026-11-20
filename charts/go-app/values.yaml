@@ -1,0 +1,111 @@
+# EN-US: Default values. Each app overrides what it needs in its own deploy/values.yaml; the
+# deploy workflow sets image.repository and image.tag.
+# PT-BR: Valores padrão. Cada aplicação sobrescreve o que precisa no próprio deploy/values.yaml;
+# o workflow de deploy define image.repository e image.tag.
+
+# EN-US: Resource names default to the Helm release name.
+# PT-BR: Os nomes dos recursos usam o nome do release do Helm por padrão.
+fullnameOverride: ""
+
+# EN-US: Image built by the go-image workflow (tag = short commit hash).
+# PT-BR: Imagem gerada pelo workflow go-image (tag = hash curto do commit).
+image:
+  repository: ""
+  tag: ""
+  pullPolicy: IfNotPresent
+
+# EN-US: Port the Go server listens on, and the Service port in front of it.
+# PT-BR: Porta em que o servidor Go escuta e a porta do Service na frente dele.
+containerPort: 8080
+service:
+  port: 80
+
+# EN-US: Container environment: plain EnvVar and EnvFromSource lists, as in a Pod spec.
+# PT-BR: Ambiente do container: listas de EnvVar e EnvFromSource, como num Pod.
+env: []
+envFrom: []
+
+# EN-US: Requests sized for a small Go service; no CPU limit to avoid throttling.
+# PT-BR: Requests de um serviço Go pequeno; sem limite de CPU para evitar throttling.
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 128Mi
+
+# EN-US: HTTP probes. Readiness gates traffic; liveness only restarts a stuck process.
+# PT-BR: Probes HTTP. A readiness controla o tráfego; a liveness só reinicia um processo travado.
+probes:
+  readiness:
+    path: /readyz
+    periodSeconds: 5
+    failureThreshold: 2
+  liveness:
+    path: /healthz
+    initialDelaySeconds: 5
+    periodSeconds: 10
+    failureThreshold: 3
+
+# EN-US: Graceful shutdown: the preStop sleep lets the Gateway drop the pod before the app stops.
+# PT-BR: Desligamento gracioso: o sleep do preStop deixa o Gateway tirar o pod antes de a app parar.
+terminationGracePeriodSeconds: 40
+preStopSleepSeconds: 10
+
+# EN-US: Fixed replica count, used only when autoscaling is disabled.
+# PT-BR: Quantidade fixa de réplicas, usada só com o autoscaling desligado.
+replicas: 2
+
+# EN-US: CPU-based HPA on the Rollout (needs metrics-server).
+# PT-BR: HPA por CPU sobre o Rollout (precisa do metrics-server).
+autoscaling:
+  enabled: true
+  minReplicas: 3
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70
+
+# EN-US: Node drains remove at most this many pods at a time.
+# PT-BR: Drenagens de node tiram no máximo esta quantidade de pods por vez.
+pdb:
+  enabled: true
+  maxUnavailable: 1
+
+# EN-US: Publication on the cluster Gateway (Traefik behind the ALB in kubernetes-aws-opentofu).
+# PT-BR: Publicação no Gateway do cluster (Traefik atrás do ALB no kubernetes-aws-opentofu).
+route:
+  gateway:
+    name: traefik-gateway
+    namespace: traefik
+    sectionName: web
+  hostnames: []
+  pathPrefix: /
+
+# EN-US: Canary steps (Argo Rollouts syntax). "smokeTest: true" is a shortcut for an analysis
+# step that runs the smoke test below against the canary pods only.
+# PT-BR: Etapas do canary (sintaxe do Argo Rollouts). "smokeTest: true" é um atalho para uma
+# etapa de análise que roda o smoke test abaixo só contra os pods do canary.
+canary:
+  steps:
+    - setWeight: 10
+    - smokeTest: true
+    - pause: { duration: 2m }
+    - setWeight: 30
+    - pause: { duration: 2m }
+    - setWeight: 60
+    - pause: { duration: 2m }
+
+# EN-US: Smoke test Job. The script runs with "sh -eu" and gets CANARY_URL (the canary Service).
+# Any non-zero exit aborts the rollout and sends all traffic back to the stable version.
+# PT-BR: Job do smoke test. O script roda com "sh -eu" e recebe CANARY_URL (o Service do canary).
+# Qualquer saída diferente de zero aborta o rollout e devolve todo o tráfego à versão estável.
+smokeTest:
+  enabled: true
+  image: curlimages/curl:8.23.0
+  timeoutSeconds: 120
+  script: |
+    curl -fsS --retry 10 --retry-all-errors --retry-delay 3 "$CANARY_URL/readyz"
+
+# EN-US: Extra pod labels and annotations.
+# PT-BR: Labels e annotations extras dos pods.
+podLabels: {}
+podAnnotations: {}

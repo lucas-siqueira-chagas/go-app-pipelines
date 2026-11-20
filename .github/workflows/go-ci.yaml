@@ -1,0 +1,68 @@
+# EN-US: Reusable CI for a Go module: gofmt, go vet and go test -race. A Postgres service starts
+# only when postgres-image is set, for integration tests.
+# PT-BR: CI reutilizável para um módulo Go: gofmt, go vet e go test -race. Um serviço Postgres
+# só sobe quando postgres-image é definido, para testes de integração.
+name: go-ci
+
+on:
+  workflow_call:
+    inputs:
+      go-version-file:
+        description: Arquivo que define a versão do Go (go.mod ou .go-version).
+        type: string
+        default: go.mod
+      postgres-image:
+        description: Imagem do Postgres para testes de integração; vazio não sobe o banco.
+        type: string
+        default: ""
+      test-env:
+        description: Variáveis extras para o go test, uma por linha (NOME=valor).
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    # EN-US: An empty image skips the service container.
+    # PT-BR: Uma imagem vazia faz o GitHub pular o container de serviço.
+    services:
+      postgres:
+        image: ${{ inputs.postgres-image }}
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: ${{ inputs.go-version-file }}
+
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+
+      - name: go vet
+        run: go vet ./...
+
+      # EN-US: With Postgres up, TEST_DATABASE_URL points at it; test-env adds or overrides variables.
+      # PT-BR: Com o Postgres no ar, TEST_DATABASE_URL aponta para ele; test-env acrescenta ou troca variáveis.
+      - name: Test environment
+        env:
+          POSTGRES_IMAGE: ${{ inputs.postgres-image }}
+          TEST_ENV: ${{ inputs.test-env }}
+        run: |
+          if [ -n "$POSTGRES_IMAGE" ]; then
+            echo "TEST_DATABASE_URL=postgres://postgres:test@localhost:5432/test?sslmode=disable" >> "$GITHUB_ENV"
+          fi
+          printf '%s\n' "$TEST_ENV" | grep -E '^[A-Za-z_][A-Za-z0-9_]*=' >> "$GITHUB_ENV" || true
+
+      - name: go test
+        run: go test -race -count=1 ./...

@@ -1,0 +1,64 @@
+# EN-US: CI of this repository: workflow lint, shell script lint, chart lint and render with
+# schema validation, and Terraform format/validate of the modules.
+# PT-BR: CI deste repositório: lint dos workflows, do script shell e do chart, renderização com
+# validação de schema e format/validate do Terraform dos módulos.
+name: self-test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: actionlint
+        run: docker run --rm -v "$PWD":/repo -w /repo rhysd/actionlint:1.7.12 -color
+
+      - name: shellcheck
+        run: shellcheck scripts/*.sh
+
+  chart:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: azure/setup-helm@v5
+        with:
+          version: v4.3.2
+
+      # EN-US: Renders the defaults and the example app, then validates every object, including
+      # the Argo Rollouts and Gateway API CRDs, against the cluster Kubernetes version.
+      # PT-BR: Renderiza o padrão e a aplicação de exemplo e valida cada objeto, inclusive os CRDs
+      # do Argo Rollouts e da Gateway API, na versão do Kubernetes do cluster.
+      - name: Lint and render
+        run: |
+          set -o pipefail
+          helm lint charts/go-app --set image.repository=r --set image.tag=t
+          for values in charts/go-app/values.yaml examples/app/deploy/values.yaml; do
+            helm template demo charts/go-app --namespace demo --values "$values" \
+              --set image.repository=123456789012.dkr.ecr.us-east-1.amazonaws.com/demo --set image.tag=abc1234
+            echo "---"
+          done > rendered.yaml
+          docker run --rm -v "$PWD":/w ghcr.io/yannh/kubeconform:v0.8.0 -strict -summary \
+            -kubernetes-version 1.37.0 -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            /w/rendered.yaml
+
+  terraform:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        dir: [infra/platform, infra/modules/go-app]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
+      - run: terraform fmt -check -recursive
+        working-directory: ${{ matrix.dir }}
+      - run: terraform init -backend=false -input=false && terraform validate
+        working-directory: ${{ matrix.dir }}

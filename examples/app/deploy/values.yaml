@@ -1,0 +1,15 @@
+# EN-US: go-app chart values for this app. Only differences from charts/go-app/values.yaml.
+# PT-BR: Values do chart go-app para esta aplicação. Só o que muda em relação a charts/go-app/values.yaml.
+
+# EN-US: Served under /hello on the shared Gateway.
+# PT-BR: Publicada em /hello no Gateway compartilhado.
+route:
+  pathPrefix: /hello
+
+env:
+  - name: LOG_LEVEL
+    value: info
+
+autoscaling:
+  minReplicas: 2
+  maxReplicas: 4

@@ -1,0 +1,10 @@
+# EN-US: Generic chart for a Go HTTP service on EKS, released as an Argo Rollout with a canary
+# strategy and traffic split on a Gateway API HTTPRoute.
+# PT-BR: Chart genérico para um serviço HTTP em Go no EKS, publicado como Argo Rollout com
+# estratégia canary e divisão de tráfego num HTTPRoute da Gateway API.
+apiVersion: v2
+name: go-app
+description: Aplicação HTTP em Go com deploy canary (Argo Rollouts + Gateway API)
+type: application
+version: 1.0.0
+kubeVersion: ">=1.29.0-0"

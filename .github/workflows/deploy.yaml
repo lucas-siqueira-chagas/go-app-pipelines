@@ -1,0 +1,201 @@
+# EN-US: Reusable canary deploy to EKS, run from a GitHub-hosted runner:
+#   1. logs in to AWS through OIDC and allows the runner IP on the cluster public endpoint;
+#   2. applies the app's extra manifests (optional) and installs the go-app chart with Helm;
+#   3. follows the Argo Rollouts canary until it is healthy, or aborts it on failure/timeout;
+#   4. always removes the runner IP from the endpoint at the end.
+# PT-BR: Deploy canary reutilizável no EKS, executado num runner hospedado pelo GitHub:
+#   1. entra na AWS via OIDC e libera o IP do runner no endpoint público do cluster;
+#   2. aplica os manifests extras da aplicação (opcional) e instala o chart go-app com o Helm;
+#   3. acompanha o canary do Argo Rollouts até ficar saudável, ou aborta em caso de falha/tempo;
+#   4. sempre remove o IP do runner do endpoint no final.
+name: deploy
+
+on:
+  workflow_call:
+    inputs:
+      app-name:
+        description: Nome do release Helm, do Rollout e dos Services.
+        type: string
+        required: true
+      namespace:
+        description: Namespace da aplicação (criado pelo manifest de RBAC do módulo go-app).
+        type: string
+        required: true
+      image-repository:
+        description: URL do repositório ECR.
+        type: string
+        required: true
+      image-tag:
+        description: Tag da imagem a publicar.
+        type: string
+        required: true
+      cluster-name:
+        description: Nome do cluster EKS.
+        type: string
+        required: true
+      aws-region:
+        description: Região do cluster.
+        type: string
+        required: true
+      aws-role-arn:
+        description: Role que o GitHub Actions assume via OIDC.
+        type: string
+        required: true
+      values-file:
+        description: Values do chart go-app no repositório da aplicação.
+        type: string
+        default: deploy/values.yaml
+      manifests-path:
+        description: Diretório kustomize com manifests extras (banco, configmaps...); vazio pula.
+        type: string
+        default: ""
+      pipelines-ref:
+        description: Ref deste repositório usada para o chart e os scripts; use a mesma do uses.
+        type: string
+        default: main
+      rollout-timeout:
+        description: Tempo máximo para o canary terminar.
+        type: string
+        default: 20m
+      environment:
+        description: Environment do GitHub (aprovações, regras de proteção); vazio não usa.
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  # EN-US: Pinned tool versions (Argo Rollouts plugin = controller version).
+  # PT-BR: Versões fixas das ferramentas (plugin do Argo Rollouts = versão do controller).
+  HELM_VERSION: v4.3.2
+  ARGO_ROLLOUTS_VERSION: v1.10.2
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    timeout-minutes: 45
+    # EN-US: One deploy per app at a time; a newer one waits instead of cancelling a canary.
+    # PT-BR: Um deploy por aplicação por vez; um mais novo espera em vez de cancelar um canary.
+    concurrency:
+      group: deploy-${{ inputs.cluster-name }}-${{ inputs.namespace }}-${{ inputs.app-name }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      APP: ${{ inputs.app-name }}
+      NAMESPACE: ${{ inputs.namespace }}
+      CLUSTER: ${{ inputs.cluster-name }}
+    steps:
+      # EN-US: The app repository (values and extra manifests) and this repository (chart and scripts).
+      # PT-BR: O repositório da aplicação (values e manifests extras) e este (chart e scripts).
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: lucas-siqueira-chagas/go-app-pipelines
+          ref: ${{ inputs.pipelines-ref }}
+          path: .pipelines
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ inputs.aws-role-arn }}
+          aws-region: ${{ inputs.aws-region }}
+
+      # EN-US: Fails early if the tag was never pushed (ECR tags are immutable).
+      # PT-BR: Falha cedo se a tag nunca foi enviada (as tags do ECR são imutáveis).
+      - name: Check image
+        env:
+          IMAGE_REPOSITORY: ${{ inputs.image-repository }}
+          IMAGE_TAG: ${{ inputs.image-tag }}
+        run: |
+          aws ecr describe-images --repository-name "${IMAGE_REPOSITORY#*/}" \
+            --image-ids imageTag="$IMAGE_TAG" --query 'imageDetails[0].imagePushedAt' --output text
+
+      # EN-US: Allows the runner public IP on the API endpoint (the cluster keeps its admin_cidrs).
+      # PT-BR: Libera o IP público do runner no endpoint da API (o cluster mantém os admin_cidrs).
+      - name: Allow runner IP
+        id: access
+        run: |
+          ip=$(curl -fsS --retry 3 https://checkip.amazonaws.com | tr -d '[:space:]')
+          echo "cidr=$ip/32" >> "$GITHUB_OUTPUT"
+          .pipelines/scripts/cluster-access.sh allow "$CLUSTER" "$ip/32"
+
+      # EN-US: The endpoint can take a few seconds to accept the new CIDR after the update.
+      # PT-BR: O endpoint pode levar alguns segundos para aceitar o CIDR novo depois da atualização.
+      - name: Kubeconfig
+        run: |
+          aws eks update-kubeconfig --name "$CLUSTER"
+          for _ in $(seq 1 30); do
+            kubectl get --raw /readyz --request-timeout=5s >/dev/null 2>&1 && exit 0
+            sleep 10
+          done
+          echo "A API do cluster não respondeu"; exit 1
+
+      - uses: azure/setup-helm@v5
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      # EN-US: kubectl plugin used to follow, and if needed abort, the canary.
+      # PT-BR: Plugin do kubectl usado para acompanhar e, se preciso, abortar o canary.
+      - name: Argo Rollouts plugin
+        run: |
+          base=https://github.com/argoproj/argo-rollouts/releases/download/$ARGO_ROLLOUTS_VERSION
+          curl -fsSLO "$base/kubectl-argo-rollouts-linux-amd64"
+          curl -fsSL "$base/argo-rollouts-checksums.txt" | grep ' kubectl-argo-rollouts-linux-amd64$' | sha256sum -c -
+          sudo install -m 0755 kubectl-argo-rollouts-linux-amd64 /usr/local/bin/kubectl-argo-rollouts
+
+      # EN-US: App-specific objects that are not part of the chart (database, configuration...).
+      # PT-BR: Objetos próprios da aplicação que não fazem parte do chart (banco, configuração...).
+      - name: Extra manifests
+        if: inputs.manifests-path != ''
+        env:
+          MANIFESTS: ${{ inputs.manifests-path }}
+        run: kubectl apply -n "$NAMESPACE" -k "$MANIFESTS"
+
+      # EN-US: No --wait: Helm does not understand Rollouts; the next step follows the canary.
+      # Client-side apply (three-way merge) leaves the HTTPRoute weights owned by Argo Rollouts
+      # alone, while Helm 4 server-side apply would conflict with them.
+      # PT-BR: Sem --wait: o Helm não entende Rollouts; o passo seguinte acompanha o canary.
+      # O apply no cliente (three-way merge) não mexe nos pesos do HTTPRoute, que são do Argo
+      # Rollouts, enquanto o server-side apply do Helm 4 entraria em conflito com eles.
+      - name: Helm upgrade
+        env:
+          VALUES: ${{ inputs.values-file }}
+          IMAGE_REPOSITORY: ${{ inputs.image-repository }}
+          IMAGE_TAG: ${{ inputs.image-tag }}
+        run: |
+          values=()
+          [ -f "$VALUES" ] && values=(--values "$VALUES")
+          helm upgrade --install "$APP" .pipelines/charts/go-app \
+            --namespace "$NAMESPACE" "${values[@]}" \
+            --server-side=false \
+            --set-string image.repository="$IMAGE_REPOSITORY" \
+            --set-string image.tag="$IMAGE_TAG" \
+            --history-max 10
+
+      # EN-US: Exits 0 when the canary reaches Healthy and non-zero when it is Degraded (failed smoke
+      # test) or the timeout passes. On failure, abort sends all traffic back to the stable version.
+      # PT-BR: Sai com 0 quando o canary fica Healthy e com erro quando fica Degraded (smoke test
+      # falhou) ou o tempo acaba. Na falha, o abort devolve todo o tráfego à versão estável.
+      - name: Canary
+        env:
+          TIMEOUT: ${{ inputs.rollout-timeout }}
+        run: |
+          if kubectl argo rollouts status "$APP" -n "$NAMESPACE" --timeout "$TIMEOUT"; then
+            kubectl argo rollouts get rollout "$APP" -n "$NAMESPACE" --no-color
+            exit 0
+          fi
+          kubectl argo rollouts get rollout "$APP" -n "$NAMESPACE" --no-color || true
+          kubectl argo rollouts abort "$APP" -n "$NAMESPACE" || true
+          echo "::error::Canary de $APP falhou; o tráfego voltou para a versão estável"
+          exit 1
+
+      # EN-US: Runs even after failures or cancellation, so the runner IP never stays allowed.
+      # PT-BR: Roda mesmo depois de falhas ou cancelamento, para o IP do runner nunca ficar liberado.
+      - name: Revoke runner IP
+        if: always() && steps.access.outputs.cidr != ''
+        env:
+          CIDR: ${{ steps.access.outputs.cidr }}
+        run: .pipelines/scripts/cluster-access.sh revoke "$CLUSTER" "$CIDR"
