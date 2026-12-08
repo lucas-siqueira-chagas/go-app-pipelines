@@ -14,6 +14,15 @@ image:
   tag: ""
   pullPolicy: IfNotPresent
 
+# EN-US: Numeric user for the container. Kubernetes can only check runAsNonRoot with a numeric
+# user, and images that declare it by name (USER nonroot) fail with CreateContainerConfigError.
+# 65532 is "nonroot" in distroless images; set null to keep the image user.
+# PT-BR: Usuário numérico do container. O Kubernetes só consegue verificar o runAsNonRoot com um
+# usuário numérico, e imagens que o declaram pelo nome (USER nonroot) falham com
+# CreateContainerConfigError. 65532 é o "nonroot" das imagens distroless; use null para manter
+# o usuário da imagem.
+runAsUser: 65532
+
 # EN-US: Port the Go server listens on, and the Service port in front of it.
 # PT-BR: Porta em que o servidor Go escuta e a porta do Service na frente dele.
 containerPort: 8080

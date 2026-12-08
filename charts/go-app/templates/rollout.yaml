@@ -70,6 +70,10 @@ spec:
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
+        {{- with .Values.runAsUser }}
+        runAsUser: {{ . }}
+        runAsGroup: {{ . }}
+        {{- end }}
         seccompProfile:
           type: RuntimeDefault
       # EN-US: Spread replicas across zones and nodes when possible.
