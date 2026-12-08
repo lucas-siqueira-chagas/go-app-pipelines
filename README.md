@@ -77,7 +77,11 @@ If the account already has the GitHub OIDC provider, set `create_github_oidc_pro
 The app repository needs a `Dockerfile` that takes the `VERSION` build arg, plus HTTP health
 endpoints (`/readyz` and `/healthz` by default). See [examples/app](examples/app).
 
-1. **AWS:** copy `examples/app/infra`, then set the app `name` and `github_repository`. Run
+1. **AWS:** copy `examples/app/infra`, then set the app `name` and `github_repository`. New
+   GitHub repositories use immutable OIDC subjects, which include the numeric owner and
+   repository IDs: set `github_owner_id` and `github_repository_id`
+   (`gh api repos/<owner>/<repo> -q '.owner.id, .id'`). Without them, AWS rejects the login with
+   `Not authorized to perform sts:AssumeRoleWithWebIdentity`. Run
    `terraform apply`, then `terraform output -raw deployer_rbac_manifest | kubectl apply -f -`.
 2. **GitHub:** create the repository variables from the `github_actions_variables` output
    (*Settings > Secrets and variables > Actions > Variables*).

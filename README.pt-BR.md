@@ -79,6 +79,10 @@ O repositório da aplicação precisa de um `Dockerfile` que receba o build arg 
 endpoints HTTP de saúde (`/readyz` e `/healthz` por padrão). Veja [examples/app](examples/app).
 
 1. **AWS:** copie `examples/app/infra` e ajuste o `name` e o `github_repository` da aplicação.
+   Repositórios novos do GitHub usam subject OIDC imutável, que inclui os IDs numéricos do dono e
+   do repositório: preencha `github_owner_id` e `github_repository_id`
+   (`gh api repos/<dono>/<repo> -q '.owner.id, .id'`). Sem eles, a AWS recusa o login com
+   `Not authorized to perform sts:AssumeRoleWithWebIdentity`.
    Rode `terraform apply` e depois
    `terraform output -raw deployer_rbac_manifest | kubectl apply -f -`.
 2. **GitHub:** crie as variáveis do repositório com a saída `github_actions_variables`

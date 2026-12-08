@@ -22,6 +22,20 @@ locals {
   namespace           = coalesce(var.namespace, var.name)
   kubernetes_group    = "${var.name}-deployer"
 
+  # EN-US: OIDC subject of the allowed workflows. Repositories with immutable subjects (the
+  # default for new ones) put the numeric owner and repository IDs in it; those IDs never move
+  # to another repository, even if the name is reused.
+  # PT-BR: Subject OIDC dos workflows permitidos. Repositórios com subject imutável (o padrão
+  # dos novos) incluem nele os IDs numéricos do dono e do repositório; esses IDs nunca passam
+  # para outro repositório, mesmo que o nome seja reaproveitado.
+  github_owner = split("/", var.github_repository)[0]
+  github_repo  = split("/", var.github_repository)[1]
+  github_subject = (
+    var.github_repository_id != null
+    ? "repo:${local.github_owner}@${var.github_owner_id}/${local.github_repo}@${var.github_repository_id}:ref:refs/heads/${var.github_branch}"
+    : "repo:${var.github_repository}:ref:refs/heads/${var.github_branch}"
+  )
+
   tags = merge(var.tags, {
     ManagedBy = "Terraform"
     App       = var.name
@@ -87,7 +101,7 @@ data "aws_iam_policy_document" "github_assume" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repository}:ref:refs/heads/${var.github_branch}"]
+      values   = [local.github_subject]
     }
   }
 }
@@ -96,6 +110,15 @@ resource "aws_iam_role" "github_actions" {
   name               = "${var.name}-github-actions"
   assume_role_policy = data.aws_iam_policy_document.github_assume.json
   tags               = local.tags
+
+  # EN-US: The immutable subject needs both IDs.
+  # PT-BR: O subject imutável precisa dos dois IDs.
+  lifecycle {
+    precondition {
+      condition     = (var.github_repository_id == null) == (var.github_owner_id == null)
+      error_message = "Informe github_owner_id e github_repository_id juntos (ou nenhum dos dois)."
+    }
+  }
 }
 
 # EN-US: Image push, plus what the deploy workflow needs from the EKS API.

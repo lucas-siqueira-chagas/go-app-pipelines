@@ -32,6 +32,13 @@ module "app" {
   name              = "hello"
   cluster_name      = var.cluster_name
   github_repository = "lucas-siqueira-chagas/hello"
+
+  # EN-US: Repositories with immutable OIDC subjects (gh api repos/<owner>/<repo>/actions/oidc/customization/sub
+  # shows "use_immutable_subject": true) need the numeric IDs: gh api repos/<owner>/<repo> -q '.owner.id, .id'
+  # PT-BR: Repositórios com subject OIDC imutável (gh api repos/<dono>/<repo>/actions/oidc/customization/sub
+  # mostra "use_immutable_subject": true) precisam dos IDs numéricos: gh api repos/<dono>/<repo> -q '.owner.id, .id'
+  github_owner_id      = 167838009
+  github_repository_id = 1234567890
 }
 
 # EN-US: Repository variables for the pipeline (Settings > Secrets and variables > Actions).

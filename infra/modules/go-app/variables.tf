@@ -30,6 +30,22 @@ variable "github_repository" {
   type        = string
 }
 
+# EN-US: Numeric IDs for repositories with immutable OIDC subjects. Find them with:
+# gh api repos/<owner>/<repo> -q '.owner.id, .id'
+# PT-BR: IDs numéricos para repositórios com subject OIDC imutável. Descubra com:
+# gh api repos/<dono>/<repo> -q '.owner.id, .id'
+variable "github_owner_id" {
+  description = "ID numérico do dono do repositório (subject imutável); null usa o formato antigo."
+  type        = number
+  default     = null
+}
+
+variable "github_repository_id" {
+  description = "ID numérico do repositório (subject imutável); null usa o formato antigo."
+  type        = number
+  default     = null
+}
+
 variable "github_branch" {
   description = "Branch autorizada a enviar imagens e fazer deploy."
   type        = string
